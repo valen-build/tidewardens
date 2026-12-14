@@ -13,7 +13,11 @@ export class Effects {
   }
 
   floatText(at, text, color, opts = {}) {
-    this.items.push({ kind: 'text', at, text, color, age: 0, life: opts.life ?? 1.2, size: opts.size ?? 20, sub: opts.sub ?? null });
+    // Texts that land on the same tile at nearly the same moment (a crit and the status it
+    // applies, a hit and a dunk) stack upward instead of printing over each other.
+    const below = this.items.filter((it) => it.kind === 'text' && it.age < 0.5 && it.at.x === at.x && it.at.y === at.y);
+    const stack = below.reduce((sum, it) => sum + it.size + 6, 0);
+    this.items.push({ kind: 'text', at, text, color, age: 0, life: opts.life ?? 1.2, size: opts.size ?? 20, sub: opts.sub ?? null, stack });
   }
 
   projectile(from, to, style, duration) {
@@ -67,7 +71,7 @@ export class Effects {
       const k = it.age / it.life;
       if (it.kind === 'text') {
         const p = at(it.at);
-        const rise = 40 + k * 34;
+        const rise = 40 + k * 34 + it.stack;
         ctx.globalAlpha = k < 0.75 ? 1 : 1 - (k - 0.75) / 0.25;
         ctx.textAlign = 'center';
         ctx.font = `900 ${it.size}px "Trebuchet MS", sans-serif`;
