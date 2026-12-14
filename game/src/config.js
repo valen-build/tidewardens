@@ -1,61 +1,45 @@
-// Every tuning number and colour in one place. The playfield is a fixed 1280x720 logical area;
-// the renderer scales it to the window, so no rule below depends on the screen size.
+// Shared constants: the logical canvas, the isometric tile metrics, the tide cycle and the palette.
+// Everything draws in a fixed 1280x800 space that main.js scales to fit the window.
 
-export const FIELD = { width: 1280, height: 720, groundY: 664 };
+export const VIEW = { width: 1280, height: 800 };
 
-/** The simulation's fixed step, in seconds: 60 updates a second whatever the display's rate. */
-export const STEP = 1 / 60;
+/** Isometric metrics: a tile's diamond is tileW by tileH, and each height level lifts it stepH pixels. */
+export const ISO = { tileW: 76, tileH: 38, stepH: 16 };
 
-export const PLAYER = {
-  width: 72,
-  height: 24,
-  speed: 560,
-  invulnerable: 1.5,
-};
+/** Where the middle of the board sits on screen, before the camera pans. */
+export const BOARD_CENTER = { x: 640, y: 414 };
 
-export const LIVES = 3;
+/** The tide climbs and falls one level a round: Low, Rising, High, Ebbing, then round again. */
+export const TIDE_CYCLE = [0, 1, 2, 1];
+export const TIDE_NAMES = ['Low', 'Mid', 'High'];
 
-export const BLOCK = {
-  minWidth: 40,
-  maxWidth: 110,
-  height: 36,
-  speed: 240,
-  speedPerLevel: 30,
-  speedJitter: 90,
-  interval: 0.55,
-  intervalScale: 0.88,
-  minInterval: 0.14,
-  dodgePoints: 1,
-};
-
-export const COIN = {
-  size: 24,
-  speed: 190,
-  speedPerLevel: 14,
-  interval: 1.4,
-  intervalJitter: 0.8,
-  points: 10,
-};
-
-/** Seconds of play per level, and the last level: speeds and spawn rates stop growing there. */
-export const LEVEL = { seconds: 12, max: 12 };
-
-/** How many falling things can exist at once; the pool is allocated once, at boot. */
-export const POOL_SIZE = 64;
+/** Animation pacing, in seconds. */
+export const TIMING = { step: 0.11, attack: 0.32, projectile: 0.28, float: 1.1, pause: 0.18, enemyThink: 0.25 };
 
 export const PALETTE = {
-  backdrop: '#11141b',
-  sky: '#1b1f2a',
-  ground: '#2a3040',
-  player: '#4fc3f7',
-  block: '#e5534b',
-  coin: '#f2c94c',
-  panel: '#252b38',
-  text: '#eef1f5',
-  muted: '#8b93a3',
+  ink: '#0e1a22',
+  panel: 'rgba(12, 24, 32, 0.86)',
+  panelEdge: '#3f6b74',
+  text: '#eef3e8',
+  dim: '#9fb6b0',
+  gold: '#f2c14e',
+  warden: '#59c3c3',
+  wardenDark: '#1d6f73',
+  host: '#e0566b',
+  hostDark: '#7a2236',
+  move: '#6fd0ff',
+  attack: '#ff6b5e',
+  ally: '#8be37a',
+  water: '#2a7fa8',
+  deep: '#174d74',
+  foam: '#d9f3f7',
+  danger: '#ff9f43',
 };
 
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** Where the best score is kept between visits (this browser only). */
-export const BEST_KEY = 'block-dodger.best';
+export const FONT = {
+  title: '700 54px Georgia, "Times New Roman", serif',
+  heading: '700 20px Georgia, "Times New Roman", serif',
+  body: '600 15px "Trebuchet MS", "Segoe UI", sans-serif',
+  small: '600 13px "Trebuchet MS", "Segoe UI", sans-serif',
+  big: '800 26px "Trebuchet MS", "Segoe UI", sans-serif',
+};

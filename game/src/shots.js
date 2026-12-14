@@ -1,79 +1,100 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// paddle could move, keep clear of blocks, chase the lowest coin when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_BLOCK } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// Screenshot scenes behind ?shot=<name>. Each starts a real battle from a fixed seed, plays it
+// forward with the game's own AI standing in for the player (plus a few scripted orders), then
+// points the cursor where a player would, so the frame is the game's own render of a real turn.
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the blocks speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the paddle and a block. */
-const MARGIN = 10;
+import { ABILITIES, targetsFor } from './core/abilities.js';
+import { planTurn } from './core/ai.js';
+import { MAPS } from './data/maps.js';
 
-/** Seconds until moving in `direction` (-1, 0, 1) runs the paddle into a block; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_BLOCK) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
+/** Play turns (both sides by the AI planner) until `stop` says so at the start of a Warden turn. */
+async function playUntil(screen, stop, maxTurns = 200) {
+  const b = screen.battle;
+  for (let i = 0; i < maxTurns && !b.outcome; i += 1) {
+    if (b.active.faction === 'host') {
+      screen.effects.clear();
+      await screen.runHostTurn();
+      continue;
     }
+    if (stop(b)) return true;
+    // Keep only the floating feedback of the latest turn, as a player would see it.
+    screen.effects.clear();
+    const plan = planTurn(b, b.active);
+    if (plan.move) await screen.play(b.moveActive(plan.move.x, plan.move.y));
+    if (plan.ability && !b.outcome) await screen.play(b.useAbility(plan.ability, b.unitById(plan.targetId)));
+    if (!b.outcome) await screen.play(b.endTurn());
   }
-  return Infinity;
+  return false;
 }
 
-/** Of the safe ways to move, the one toward the lowest coin (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let coin = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_BLOCK && (coin === null || item.y > coin.y)) coin = item;
-  }
-  const target = coin === null ? FIELD.width / 2 : coin.x + coin.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
-    }
-  }
-  return best;
+async function begin(app, mapId, seed) {
+  const screen = app.startBattle(mapId, seed);
+  screen.animator.instant = true;
+  await screen.animator.queue;
+  return screen;
 }
 
-/**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
- */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
-  }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
-  }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+function hoverAt(screen, unitOrTile) {
+  screen.hover = screen.battle.grid.get(unitOrTile.x, unitOrTile.y);
+}
+
+/** The foe a Warden would most like to hit with this ability: the most modifiers, then the best odds. */
+function bestTarget(screen, abilityId, filter = () => true) {
+  const b = screen.battle;
+  const a = b.active;
+  const scored = targetsFor(b, a, abilityId)
+    .filter(filter)
+    .map((t) => ({ t, p: ABILITIES[abilityId].preview(b, a, t) }))
+    .sort((x, y) => (y.p.plan?.deep ? 1 : 0) - (x.p.plan?.deep ? 1 : 0) || (y.p.forecast?.mods.length ?? 0) - (x.p.forecast?.mods.length ?? 0) || (y.p.forecast?.hit ?? 0) - (x.p.forecast?.hit ?? 0));
+  return scored.length ? scored[0].t : null;
+}
+
+const SCENES = {
+  /** Mid-battle on the strand at high water: a Warden's move range, its targets, and the forecast on one. */
+  async cover(app) {
+    const screen = await begin(app, 'strand', 1);
+    await playUntil(screen, (b) => b.round >= 2 && !b.active.moved && b.active.cls.ranged && targetsFor(b, b.active, 'strike').some((t) => ABILITIES.strike.preview(b, b.active, t).forecast.mods.length >= 2));
+    const target = bestTarget(screen, 'strike');
+    if (target) hoverAt(screen, target);
+    app.time = 2.2;
+  },
+
+  /** The causeway: a Warden lines up a shove or tether that will dunk a foe in deep water. */
+  async combo(app) {
+    const screen = await begin(app, 'causeway', 1);
+    const deepCombo = (b) => ['shove', 'tether'].find((id) => b.active.cls.abilities.includes(id) && targetsFor(b, b.active, id).some((t) => t.faction === 'host' && ABILITIES[id].preview(b, b.active, t).plan?.deep));
+    await playUntil(screen, (b) => Boolean(deepCombo(b)));
+    const id = deepCombo(screen.battle);
+    if (id) {
+      screen.mode = id;
+      const target = bestTarget(screen, id, (t) => t.faction === 'host');
+      if (target) hoverAt(screen, target);
+    }
+    app.time = 3.1;
+  },
+
+  /** Lantern Reef at high water, the Host's danger zone shown while the Lamplighter picks a flare target. */
+  async tide(app) {
+    const screen = await begin(app, 'reef', 1);
+    await playUntil(screen, (b) => b.tide === 2 && b.active.classId === 'lamplighter' && targetsFor(b, b.active, 'flare').length > 0);
+    screen.showDanger = true;
+    screen.mode = 'flare';
+    const target = bestTarget(screen, 'flare');
+    if (target) hoverAt(screen, target);
+    app.time = 4.4;
+  },
+
+  /** The end of a battle: the victory report over the field. */
+  async victory(app) {
+    const screen = await begin(app, 'causeway', 1);
+    await playUntil(screen, () => false, 400);
+    app.time = 5.0;
+  },
+};
+
+export async function stageShot(app, name) {
+  const scene = SCENES[name] ?? SCENES.cover;
+  await scene(app);
+  if (name === 'victory') app.battleScreen.effects.clear();
+  app.battleScreen.banner = null;
+  return MAPS;
 }
